@@ -164,16 +164,25 @@ baking a background into the PNGs would mean re-rendering everyone.
 
 ## Equipment
 
-Read from `char_equip_saved`, keyed by `(charid, jobid)`, for the character's
-current main job. Empty slots are omitted, and the other jobs with saved sets
-are named so the page hints that more gear exists.
+Read live from `char_equip`, which stores a container and slot per equipped
+slot, joined through `char_inventory` to get the item id.
 
-**Not from `char_equip`, deliberately.** The live table stores only a container
-and slot, so the item id has to come from `char_inventory`. Reading it would
-mean granting the Herald `itemId` on that table, and with it the ability to read
-every item every character owns. `char_equip_saved` stores item ids directly and
-needs no inventory access at all. The trade is staleness for blast radius: this
-is the set LSB last saved for that job rather than the live one.
+**char_equip_saved was tried first and was wrong.** It holds item ids directly,
+so it needed no inventory access, which made it look like the cheaper option.
+But `charutils::SaveJobChangeGear` writes it only on a job change, so a row is
+whatever the character wore the last time they left that job. On a character
+with sixteen job sets stored that snapshot was years stale, and the page showed
+players gear they had never owned. Staleness was the known trade; being wrong
+enough to be unrecognisable was not.
+
+The cost of the live table is the grant. `char_inventory` now carries `itemId`
+as well as `quantity`, so the Herald can read every item id a character holds
+rather than gil alone.
+
+**One assertion exists specifically to catch this class of mistake.** Equipped
+gear and the rendered portrait describe the same character, so an equipped
+item's `item_equipment.MId` must equal the matching `char_look` model. Reading
+the wrong table passes every other check in the suite and fails this one.
 
 **Item names lose their apostrophes.** `item_basic` stores them lowercased,
 underscored and stripped of punctuation, so `kirins_osode` is really "Kirin's
@@ -181,8 +190,7 @@ Osode". Unlike zone names there is no case seam to recover from: `dOria` kept a
 capital letter and `kirins` does not. Nothing is guessed, because a possessive
 heuristic on a trailing 's' renders `brass_cap` as "Bras's Cap". So it reads as
 "Kirins Osode", wrong in a way a reader sees through rather than wrong in a way
-that looks authoritative. The punctuated names live in the client DATs, so
-fixing this properly means generating a name table from them.
+that looks authoritative.
 
 ## Mission decoding
 

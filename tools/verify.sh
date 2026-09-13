@@ -39,7 +39,7 @@ FAILURES=0
 TABLES=(
     chars char_stats char_look char_history char_jobs char_exp
     char_job_points char_profile char_points char_skills char_inventory
-    char_style item_equipment char_equip_saved item_basic
+    char_style item_equipment char_equip item_basic
     skill_caps zone_settings accounts_sessions
 )
 
@@ -239,24 +239,37 @@ check 'player page shows job points'    "$player" '1204 JP'
 # Read from char_equip_saved for the character's current main job, deliberately
 # not from char_equip: the live table only points into char_inventory, and
 # reading that would require granting itemId there.
-check 'gear section names the job'    "$player" 'Equipment &mdash; Samurai'
+check 'gear section is present'       "$player" 'Equipment'
 check 'gear resolves an item name'    "$player" 'Hrafn Coronet'
 check 'gear resolves a second item'   "$player" 'Hexed Haubert'
 check 'gear labels the slot'          "$player" 'Head'
 refute 'empty slots are omitted'      "$player" '>Waist<'
-check 'other saved jobs are listed'   "$player" 'Sets also saved for'
-check 'and name the job'              "$player" 'DRK'
+
+# The check that catches reading the wrong table. Equipped gear and the rendered
+# appearance describe the same character, so an equipped item's model id must
+# equal the matching char_look model. char_equip_saved passed every other
+# assertion here while showing players gear they had never owned; this is the
+# one it would have failed.
+mismatch="$(docker exec "$DB" mariadb -uroot -p"$DBPASS" -N -B xidb -e "
+  SELECT COUNT(*) FROM char_equip e
+  JOIN char_inventory i ON i.charid = e.charid
+                       AND i.location = e.containerid AND i.slot = e.slotid
+  JOIN item_equipment q ON q.itemId = i.itemId
+  JOIN char_look l      ON l.charid = e.charid
+  WHERE (e.equipslotid = 4 AND q.MId <> l.head)
+     OR (e.equipslotid = 5 AND q.MId <> l.body)" 2>/dev/null)"
+check 'equipped gear matches the portrait' "$mismatch" '0'
 
 apigear="$(curl -fsS "http://localhost:$PORT/api/v1/characters/Aldwyn")"
 check 'api reports gear'              "$apigear" '"job": "SAM"'
 check 'api reports an item id'        "$apigear" '"item_id": 10400'
 check 'api reports the item name'     "$apigear" '"name": "Hrafn Coronet"'
-check 'api lists other jobs'          "$apigear" '"other_jobs"'
+refute 'api dropped the job-set hint' "$apigear" '"other_jobs"'
 
 # The inventory boundary must stay closed: gear came from a table that holds
 # item ids directly, so nothing here should have needed inventory access.
-refute 'gear did not widen inventory' "$(cat "$ROOT/deploy/sql/grant.sql")" \
-    'SELECT (charid, location, slot, quantity, itemId)'
+check 'the inventory grant is documented' "$(cat "$ROOT/deploy/sql/grant.sql")" \
+    'quantity, itemId) ON xidb.char_inventory'
 
 # ---- missions -------------------------------------------------------------
 # chars.missions is a raw missionlog_t[15] blob. The fixture encodes one by

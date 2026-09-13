@@ -8,22 +8,23 @@ import (
 	"unicode"
 )
 
-// Equipped gear, read from char_equip_saved.
+// Equipped gear, read live from char_equip.
 //
-// There are two tables that could answer this and they are not equivalent.
-// char_equip holds what is equipped right now, but only as an indirection into
-// char_inventory, so reading it would require granting the Herald itemId on
-// that table, and with it the ability to read every item every character owns.
-// char_equip_saved holds item ids directly, keyed by (charid, jobid), so it
-// needs no inventory access at all.
+// char_equip is an indirection rather than a list of items: it stores
+// (equipslotid -> containerid, slotid), and the item id comes from joining
+// char_inventory on that container and slot. That join is why the Herald needs
+// itemId on char_inventory.
 //
-// The trade is staleness for blast radius: this is the set LSB last saved for
-// that job rather than the live one. Given the Herald is a public-facing
-// read-only site, keeping inventories unreadable is worth more than being
-// current to the minute.
+// The obvious cheaper source, char_equip_saved, is not the live set and cannot
+// be made into one. charutils::SaveJobChangeGear writes it only on a job
+// change, so a row is whatever the character wore the last time they left that
+// job. On a character with sixteen job sets stored, that snapshot can be years
+// stale and bears no relation to what they are wearing now. It was tried first
+// to avoid widening the inventory grant and it showed players gear they did not
+// recognise.
 
-// EquipSlots are the sixteen equipment slots in xi.slot order, paired with
-// their column name in char_equip_saved.
+// EquipSlots are the sixteen equipment slots in xi.slot order. The column name
+// is retained because equipslotid in char_equip is the index into this list.
 var EquipSlots = []struct {
 	Column string
 	Label  string
@@ -54,15 +55,12 @@ type EquipPiece struct {
 	Name   string
 }
 
-// Loadout is a character's saved gear for one job.
+// Loadout is a character's currently equipped gear.
 type Loadout struct {
 	JobID   int
 	Job     string
 	JobName string
 	Pieces  []EquipPiece
-	// OtherJobs are the other jobs this character has a saved set for, which
-	// is the only hint the page can give that more gear exists.
-	OtherJobs []string
 }
 
 func (l Loadout) Empty() bool { return len(l.Pieces) == 0 }
@@ -124,34 +122,54 @@ func isRomanNumeral(w string) bool {
 	return true
 }
 
-// Loadout reads the saved gear for one character and job.
+// Loadout reads the gear a character currently has equipped.
+//
+// char_equip holds one row per filled slot pointing at a container and slot in
+// char_inventory, so the item id needs the join. Rows for containers the
+// character no longer holds simply do not join and drop out, which is the
+// correct result: the slot is not really filled.
 func (db *DB) Loadout(ctx context.Context, charID, jobID int) (Loadout, error) {
-	key := "loadout:" + strconv.Itoa(charID) + ":" + strconv.Itoa(jobID)
+	key := "loadout:" + strconv.Itoa(charID)
 
 	return cached(db.cache, key, func() (Loadout, error) {
 		out := Loadout{JobID: jobID, Job: JobShort(jobID), JobName: JobFull(jobID)}
 
-		cols := make([]string, 0, len(EquipSlots))
-		for _, s := range EquipSlots {
-			cols = append(cols, s.Column)
-		}
-
-		ids := make([]int, len(EquipSlots))
-		targets := make([]any, len(EquipSlots))
-		for i := range ids {
-			targets[i] = &ids[i]
-		}
-
-		err := db.sql.QueryRowContext(ctx,
-			`SELECT `+strings.Join(cols, ", ")+`
-			 FROM char_equip_saved WHERE charid = ? AND jobid = ?`,
-			charID, jobID).Scan(targets...)
-		if isNoRows(err) {
-			// No saved set for this job is normal, not an error.
-			return db.withOtherJobs(ctx, charID, jobID, out)
-		}
+		rows, err := db.sql.QueryContext(ctx,
+			`SELECT e.equipslotid, i.itemId
+			 FROM char_equip e
+			 JOIN char_inventory i
+			   ON i.charid = e.charid
+			  AND i.location = e.containerid
+			  AND i.slot = e.slotid
+			 WHERE e.charid = ?
+			 ORDER BY e.equipslotid`, charID)
 		if err != nil {
-			return out, fmt.Errorf("loadout %d/%d: %w", charID, jobID, err)
+			return out, fmt.Errorf("loadout %d: %w", charID, err)
+		}
+		defer rows.Close()
+
+		type filled struct {
+			slot   int
+			itemID int
+		}
+
+		var found []filled
+		ids := make([]int, 0, len(EquipSlots))
+
+		for rows.Next() {
+			var slot, itemID int
+			if err := rows.Scan(&slot, &itemID); err != nil {
+				return out, fmt.Errorf("loadout scan: %w", err)
+			}
+			// 65535 is the empty-inventory sentinel, not an item.
+			if itemID == 0 || itemID == 65535 || slot < 0 || slot >= len(EquipSlots) {
+				continue
+			}
+			found = append(found, filled{slot: slot, itemID: itemID})
+			ids = append(ids, itemID)
+		}
+		if err := rows.Err(); err != nil {
+			return out, err
 		}
 
 		names, err := db.itemNames(ctx, ids)
@@ -159,22 +177,22 @@ func (db *DB) Loadout(ctx context.Context, charID, jobID int) (Loadout, error) {
 			return out, err
 		}
 
-		for i, s := range EquipSlots {
-			if ids[i] == 0 {
-				continue
-			}
-			name := names[ids[i]]
+		for _, f := range found {
+			name := names[f.itemID]
 			if name == "" {
 				// An id with no item_basic row still tells the reader a slot is
 				// filled, which beats hiding it.
-				name = fmt.Sprintf("Item #%d", ids[i])
+				name = fmt.Sprintf("Item #%d", f.itemID)
 			}
 			out.Pieces = append(out.Pieces, EquipPiece{
-				Slot: s.Column, Label: s.Label, ItemID: ids[i], Name: name,
+				Slot:   EquipSlots[f.slot].Column,
+				Label:  EquipSlots[f.slot].Label,
+				ItemID: f.itemID,
+				Name:   name,
 			})
 		}
 
-		return db.withOtherJobs(ctx, charID, jobID, out)
+		return out, nil
 	})
 }
 
@@ -210,27 +228,6 @@ func (db *DB) itemNames(ctx context.Context, ids []int) (map[int]string, error) 
 			return out, fmt.Errorf("item name scan: %w", err)
 		}
 		out[id] = ItemDisplayName(raw)
-	}
-
-	return out, rows.Err()
-}
-
-// withOtherJobs records which other jobs have a saved set.
-func (db *DB) withOtherJobs(ctx context.Context, charID, exceptJob int, out Loadout) (Loadout, error) {
-	rows, err := db.sql.QueryContext(ctx,
-		`SELECT jobid FROM char_equip_saved WHERE charid = ? AND jobid <> ? ORDER BY jobid`,
-		charID, exceptJob)
-	if err != nil {
-		return out, fmt.Errorf("other loadouts: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			return out, fmt.Errorf("other loadout scan: %w", err)
-		}
-		out.OtherJobs = append(out.OtherJobs, JobShort(id))
 	}
 
 	return out, rows.Err()

@@ -124,11 +124,10 @@ type apiEquipPiece struct {
 }
 
 type apiLoadout struct {
-	JobID     int             `json:"job_id"`
-	Job       string          `json:"job"`
-	JobName   string          `json:"job_name"`
-	Pieces    []apiEquipPiece `json:"pieces"`
-	OtherJobs []string        `json:"other_jobs"`
+	JobID   int             `json:"job_id"`
+	Job     string          `json:"job"`
+	JobName string          `json:"job_name"`
+	Pieces  []apiEquipPiece `json:"pieces"`
 }
 
 type apiMission struct {
@@ -301,7 +300,7 @@ func (s *Server) apiIndex(w http.ResponseWriter, r *http.Request) {
 			"Mission has_current is authoritative: the no-mission sentinel is 65535 for nation logs and 0 for expansion logs.",
 			"Appearance models are resolved: char_look holds model ids, char_style holds item ids mapped through item_equipment.MId when style-locked.",
 			"Poll appearances and re-render only where hash changed.",
-			"Gear comes from char_equip_saved for the character's current main job, so it is the last set saved for that job rather than the live one.",
+			"Gear is what the character currently has equipped, read live from char_equip joined through char_inventory.",
 			"Item names lose apostrophes: the database stores them stripped with no case seam to recover, so Kirin's Osode reads as Kirins Osode.",
 		},
 	})
@@ -429,16 +428,12 @@ func (s *Server) apiCharacter(w http.ResponseWriter, r *http.Request) {
 	if !p.Gear.Empty() {
 		gear := apiLoadout{
 			JobID: p.Gear.JobID, Job: p.Gear.Job, JobName: p.Gear.JobName,
-			Pieces:    make([]apiEquipPiece, 0, len(p.Gear.Pieces)),
-			OtherJobs: p.Gear.OtherJobs,
+			Pieces: make([]apiEquipPiece, 0, len(p.Gear.Pieces)),
 		}
 		for _, pc := range p.Gear.Pieces {
 			gear.Pieces = append(gear.Pieces, apiEquipPiece{
 				Slot: pc.Slot, Label: pc.Label, ItemID: pc.ItemID, Name: pc.Name,
 			})
-		}
-		if gear.OtherJobs == nil {
-			gear.OtherJobs = []string{}
 		}
 		detail.Gear = &gear
 	}

@@ -24,11 +24,13 @@ GRANT SELECT ON xidb.char_history     TO 'xiherald'@'%';
 GRANT SELECT ON xidb.char_style       TO 'xiherald'@'%';
 GRANT SELECT (itemId, MId) ON xidb.item_equipment TO 'xiherald'@'%';
 
--- Saved equipment sets. char_equip_saved holds item ids directly, which is why
--- it is used instead of char_equip: the live table only points into
--- char_inventory, and reading that would mean granting itemId there and with it
--- the ability to read every item every character owns.
-GRANT SELECT ON xidb.char_equip_saved TO 'xiherald'@'%';
+-- Equipped gear. char_equip points at a container and slot, so the item id
+-- comes from joining char_inventory, which is why itemId is granted below.
+--
+-- char_equip_saved was tried first to avoid that. It is written only on a job
+-- change, so it shows whatever the character wore the last time they left that
+-- job, which in practice meant showing players gear they did not recognise.
+GRANT SELECT ON xidb.char_equip  TO 'xiherald'@'%';
 GRANT SELECT (itemid, name) ON xidb.item_basic TO 'xiherald'@'%';
 
 -- Reference tables for skill caps and zone names.
@@ -40,7 +42,11 @@ GRANT SELECT ON xidb.accounts_sessions TO 'xiherald'@'%';
 
 -- The Herald reads gil, which lives in the inventory at location 0 slot 0.
 -- A column grant keeps the rest of every character's inventory out of reach.
-GRANT SELECT (charid, location, slot, quantity) ON xidb.char_inventory TO 'xiherald'@'%';
+-- itemId is needed to resolve equipped gear through char_equip. It widens what
+-- the Herald can see from "gil only" to every item id a character holds, which
+-- is the price of showing live equipment rather than a stale job-change
+-- snapshot.
+GRANT SELECT (charid, location, slot, quantity, itemId) ON xidb.char_inventory TO 'xiherald'@'%';
 
 -- Portraits live in their own database, and this is the only place the Herald
 -- has write access. Keeping it out of xidb is what preserves the read-only

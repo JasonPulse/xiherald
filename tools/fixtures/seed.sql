@@ -96,8 +96,8 @@ UPDATE chars SET missions = UNHEX('170000000000010101010101010101010101010101010
 
 -- Appearance. char_look holds MODEL ids directly.
 INSERT INTO char_look (charid, face, race, size, head, body, hands, legs, feet, main, sub, ranged) VALUES
-  (1, 3, 3, 1,  98,  57,  57,  57,  57, 20, 0, 0),
-  (2, 1, 6, 0,  12,  61,  61,  61,  61, 18, 0, 0),
+  (1, 3, 3, 1, 323,   5,  57,  57,  57, 20, 0, 0),
+  (2, 1, 6, 0, 388,  61,  61,  61,  61, 18, 0, 0),
   (3, 0, 8, 2,   0,  20,  20,  20,  20,  6, 0, 0),
   (4, 5, 7, 1,   0,   8,   8,   8,   8,  2, 0, 0),
   (5, 0, 1, 1,   0,   8,   8,   8,   8,  0, 0, 0),
@@ -114,14 +114,24 @@ INSERT INTO char_style (charid, head, body, hands, legs, feet, main, sub, ranged
 
 UPDATE chars SET isstylelocked = 1 WHERE charid = 1;
 
--- Saved equipment. Real item ids so the item_basic join is exercised against
--- real data: 10400 hrafn_coronet, 10240 hexed_haubert, 10384 cumulus_masque.
--- Aldwyn's main job is SAM (12); the DRK (8) row proves the other-jobs hint.
-INSERT INTO char_equip_saved
-  (charid, jobid, main, sub, ranged, ammo, head, body, hands, legs, feet, neck, waist, ear1, ear2, ring1, ring2, back) VALUES
-  (1, 12, 17440, 0, 0, 0, 10400, 10240, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
-  (1,  8,     0, 0, 0, 0, 10384,     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
-  (2,  3,     0, 0, 0, 0, 10384,     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+-- Equipped gear, through the real indirection: char_equip points at a container
+-- and slot, and char_inventory holds the item there.
+--
+-- Deliberately self-consistent with char_look above: hrafn_coronet is MId 323
+-- and hexed_haubert is MId 5, which are exactly Aldwyn's head and body models.
+-- That lets the suite assert the equipped items and the rendered appearance
+-- agree, which is the check that catches reading the wrong table.
+INSERT INTO char_inventory (charid, location, slot, itemId, quantity) VALUES
+  (1, 0, 1, 10400, 1),
+  (1, 0, 2, 10240, 1),
+  (1, 0, 3, 17440, 1),
+  (2, 0, 1, 10384, 1);
+
+INSERT INTO char_equip (charid, slotid, equipslotid, containerid) VALUES
+  (1, 1, 4, 0),
+  (1, 2, 5, 0),
+  (1, 3, 0, 0),
+  (2, 1, 4, 0);
 
 -- Muunbeam is logged in right now.
 INSERT INTO accounts_sessions (accid, charid, targid) VALUES (1, 2, 100);
