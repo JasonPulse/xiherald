@@ -2,7 +2,10 @@
 # Every CHANGE_ME is an infrastructure decision this repo does not make.
 #
 # The renderer image contains retail game data and comes from a private
-# registry. It is built on a workstation by tools/portraits/build_image.sh,
+# registry. It is built for linux/amd64 and linux/arm64, because this cluster
+# is mixed: an arm64-only image dies with "exec format error" on the amd64 node
+# and backoffLimit retries it elsewhere, so the CronJob still reports Complete
+# while failing roughly a quarter of the time. It is built on a workstation by tools/portraits/build_image.sh,
 # because the DAT archives are gitignored out of every repository and CI has no
 # access to them.
 apiVersion: batch/v1

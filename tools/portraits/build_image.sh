@@ -18,7 +18,11 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VELLICHOR=""
 TAG="jasonpulse/vellichor-renderer:latest"
-PLATFORM="linux/arm64"
+# Both, because the cluster is mixed. One amd64 node among three arm64 ones
+# meant an arm64-only image died with "exec format error" roughly a quarter of
+# the time, and backoffLimit retried it onto an arm64 node so the CronJob still
+# reported Complete. A single-arch image fails silently here.
+PLATFORM="linux/amd64,linux/arm64"
 PUSH=0
 BUILDER="${BUILDER:-mybuilder}"
 
@@ -83,6 +87,11 @@ if [[ "$PUSH" == 1 ]]; then
     args+=(--push)
     echo '   NOTE: this image contains retail game data. The target registry'
     echo '         must be private.'
+elif [[ "$PLATFORM" == *,* ]]; then
+    # A multi-platform result is a manifest list, which the local image store
+    # cannot hold. Building without --push can only check that it compiles.
+    args+=(--output type=cacheonly)
+    echo '   multi-platform build without --push: checking it compiles only'
 else
     args+=(--load)
 fi

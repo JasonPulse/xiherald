@@ -386,7 +386,16 @@ def run(args, conn):
         print(f"  [{rendered + failed + 1}/{todo}] render {a['name']} "
               f"[{a['race_name']}]{style}")
 
+        # Godot crashes here occasionally with heap corruption
+        # ("malloc(): unsorted double linked list corrupted") on a character
+        # that renders fine on the next attempt. At roughly one render in a
+        # hundred, a full pass of 101 characters fails more often than not, and
+        # one flake should not fail a whole nightly run.
         ok, err = render_one(args, a, dest)
+        if not ok:
+            print(f"  retry  {a['name']}: {err}", file=sys.stderr)
+            ok, err = render_one(args, a, dest)
+
         if not ok:
             print(f"  FAIL   {a['name']}: {err}", file=sys.stderr)
             failed += 1

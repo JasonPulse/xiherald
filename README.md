@@ -118,6 +118,24 @@ Set `XI_HERALD_PORTRAIT_SCHEMA=""` to switch portraits off. A schema that is
 missing or unreachable is a warning, not a failed start: every page renders
 without portraits.
 
+### Architecture
+
+The image is built for `linux/amd64` and `linux/arm64`. That is not optional on
+a mixed cluster: an arm64-only image dies instantly with `exec format error` on
+an amd64 node, and `backoffLimit` retries it onto an arm64 node, so the CronJob
+reports `Complete` while having failed. It ran that way for days.
+
+Both architectures build in about eighty seconds; the amd64 half is emulated
+and that costs little, because the expensive step is copying the DAT subset
+rather than compiling.
+
+### Transient render failures
+
+Godot occasionally crashes with `malloc(): unsorted double linked list
+corrupted` on a character that renders fine on the next attempt. At roughly one
+render in a hundred, a full pass over 101 characters fails more often than not.
+Each render is retried once before it counts as a failure.
+
 ### Caching
 
 Portrait URLs carry the hash of the **stored** image, not of the current
