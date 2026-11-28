@@ -1,0 +1,144 @@
+name: Portrait renderer
+
+# Builds the portrait renderer image (Godot + Vellichor + the DAT subset) in
+# CI, so nobody needs Docker on a workstation.
+#
+# The DATs cannot come from git. They live in a private GHCR package,
+# ghcr.io/jasonpulse/ffxi-portrait-dats, uploaded once from the workstation by
+# tools/portraits/push_corpus.sh. This workflow pulls that package with the
+# GHCR_TOKEN secret, which is a classic PAT with write:packages.
+#
+# Both this repository and Vellichor are public, and the image carries retail
+# game data, so nothing here runs on pull_request: a fork must never get a
+# workflow run that can read the DATs.
+#
+# It runs nightly and skips the build when an image for the current renderer
+# version already exists, so a Vellichor commit reaches the portraits within a
+# day without a cross-repository trigger token.
+
+on:
+  schedule:
+    - cron: '30 9 * * *'
+  push:
+    branches: [master, main]
+    paths:
+      - 'tools/portraits/**'
+      - '.github/workflows/renderer.yml'
+  workflow_dispatch:
+    inputs:
+      vellichor_ref:
+        description: Vellichor branch, tag or SHA to build
+        default: feat/playable-client
+      force:
+        description: Build even if this renderer version already exists
+        type: boolean
+        default: false
+
+concurrency:
+  group: portrait-renderer
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/jasonpulse/vellichor-renderer
+  CORPUS: ghcr.io/jasonpulse/ffxi-portrait-dats:latest
+  VELLICHOR_REF: ${{ inputs.vellichor_ref || 'feat/playable-client' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out Vellichor
+        uses: actions/checkout@v4
+        with:
+          repository: JasonPulse/vellichor
+          ref: ${{ env.VELLICHOR_REF }}
+          path: vellichor-src
+
+      - uses: oras-project/setup-oras@v1
+
+      - name: Log in to GHCR
+        run: printf '%s' "${{ secrets.GHCR_TOKEN }}" | oras login ghcr.io -u JasonPulse --password-stdin
+
+      - name: Stage the build context
+        id: stage
+        run: |
+          set -euo pipefail
+          STAGE="$RUNNER_TEMP/stage"
+          mkdir -p "$STAGE"
+          rsync -a --exclude '.git/' --exclude '.godot/' --exclude 'bin/' --exclude 'obj/' \
+              vellichor-src/ "$STAGE/vellichor/"
+          cp tools/portraits/render_portraits.py tools/portraits/entrypoint.sh \
+             tools/portraits/Dockerfile "$STAGE/"
+          version="$(tools/portraits/renderer_version.sh "$STAGE")"
+          echo "stage=$STAGE" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "renderer version $version (Vellichor $(git -C vellichor-src rev-parse --short HEAD))"
+
+      - name: Skip if this version is already built
+        id: exists
+        run: |
+          if [[ "${{ inputs.force }}" != "true" ]] && \
+             oras manifest fetch "$IMAGE:${{ steps.stage.outputs.version }}" >/dev/null 2>&1; then
+            echo "already built: $IMAGE:${{ steps.stage.outputs.version }}"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pull the DAT subset
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          oras pull "$CORPUS" -o corpus-pkg
+          tar --zstd -xf corpus-pkg/portrait-corpus.tar.zst -C "${{ steps.stage.outputs.stage }}"
+          du -sh "${{ steps.stage.outputs.stage }}/corpus"
+
+      - name: Check the subset covers the model tables
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          cd tools/portraits
+          python3 check_corpus.py --vellichor "${{ steps.stage.outputs.stage }}/vellichor" \
+              --corpus "${{ steps.stage.outputs.stage }}/corpus"
+
+      - uses: docker/setup-qemu-action@v3
+        if: steps.exists.outputs.skip != 'true'
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.exists.outputs.skip != 'true'
+
+      - uses: docker/login-action@v3
+        if: steps.exists.outputs.skip != 'true'
+        with:
+          registry: ghcr.io
+          username: JasonPulse
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Build and push
+        if: steps.exists.outputs.skip != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.stage.outputs.stage }}
+          # Both, because the cluster is mixed: one amd64 node among arm64 ones.
+          platforms: linux/amd64,linux/arm64
+          build-args: RENDERER_VERSION=${{ steps.stage.outputs.version }}
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ steps.stage.outputs.version }}
+
+      # The image carries retail game data. A public package is a leak, so this
+      # fails the run loudly if either package is anything but private.
+      - name: Confirm both packages are private
+        env:
+          GH_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          set -euo pipefail
+          for pkg in vellichor-renderer ffxi-portrait-dats; do
+            vis="$(gh api "/users/JasonPulse/packages/container/$pkg" --jq .visibility)"
+            echo "$pkg: $vis"
+            [[ "$vis" == private ]] || { echo "::error::$pkg is $vis, not private"; exit 1; }
+          done
