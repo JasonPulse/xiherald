@@ -1,13 +1,12 @@
 # Reference only. See ../HANDOFF.md.
 # Every CHANGE_ME is an infrastructure decision this repo does not make.
 #
-# The renderer image contains retail game data and comes from a private
-# registry. It is built for linux/amd64 and linux/arm64, because this cluster
-# is mixed: an arm64-only image dies with "exec format error" on the amd64 node
-# and backoffLimit retries it elsewhere, so the CronJob still reports Complete
-# while failing roughly a quarter of the time. It is built on a workstation by tools/portraits/build_image.sh,
-# because the DAT archives are gitignored out of every repository and CI has no
-# access to them.
+# The renderer image holds no game data. CI builds it for linux/amd64 and
+# linux/arm64 (the cluster is mixed: an arm64-only image dies with "exec format
+# error" on the amd64 node) and pushes it public to ghcr.io. The DATs are cloned
+# at run time from the private JasonPulse/ffxi-portrait-dats repository by the
+# fetch-dats init container, using a read-only deploy key held in the
+# ffxi-dats-deploy-key secret (keys ssh-privatekey and known_hosts).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -26,14 +25,36 @@ spec:
       template:
         spec:
           restartPolicy: Never
-          # The image is private, so this is required. Without it the pull only
-          # succeeds on a node that happens to have the layers cached already,
-          # which fails silently until the job is scheduled somewhere else.
-          imagePullSecrets:
-            - name: dockerhub
+          # The image holds no game data. The DAT subset is cloned from the
+          # private JasonPulse/ffxi-portrait-dats repository each run, with a
+          # read-only deploy key held in the ffxi-dats-deploy-key secret
+          # (keys ssh-privatekey and known_hosts, created out of band).
+          initContainers:
+            - name: fetch-dats
+              image: alpine/git:v2.49.1
+              command:
+                - git
+                - clone
+                - --quiet
+                - --depth=1
+                - git@github.com:JasonPulse/ffxi-portrait-dats.git
+                - /corpus
+              env:
+                - name: GIT_SSH_COMMAND
+                  value: ssh -i /key/ssh-privatekey -o UserKnownHostsFile=/key/known_hosts -o IdentitiesOnly=yes
+              volumeMounts:
+                - name: corpus
+                  mountPath: /corpus
+                - name: dats-key
+                  mountPath: /key
+                  readOnly: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
           containers:
             - name: renderer
-              image: jasonpulse/vellichor-renderer:latest
+              image: ghcr.io/jasonpulse/vellichor-renderer:latest
               args:
                 - --herald
                 - http://xiherald
@@ -55,7 +76,19 @@ spec:
                   memory: 1Gi
                 limits:
                   memory: 3Gi
+              volumeMounts:
+                - name: corpus
+                  mountPath: /app/corpus
+                  readOnly: true
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:
                   drop: ["ALL"]
+          volumes:
+            - name: corpus
+              emptyDir:
+                sizeLimit: 2Gi
+            - name: dats-key
+              secret:
+                secretName: ffxi-dats-deploy-key
+                defaultMode: 0400
