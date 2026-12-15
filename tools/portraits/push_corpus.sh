@@ -1,60 +1,57 @@
 #!/usr/bin/env bash
 #
-# Upload the portrait DAT subset to a private GHCR package, for CI to build from.
+# Refresh the portrait DAT subset in its private repository.
 #
-# The renderer image needs the retail DATs, and the workstation is the only
-# place they exist. This is the one step that has to run here. It needs no
-# Docker: the subset goes up as a plain OCI artifact through oras, so nothing
-# is built and no container runs on this machine.
+# The renderer needs the retail DATs, and the workstation is the only place
+# they exist. They live in JasonPulse/ffxi-portrait-dats, a PRIVATE repository
+# that the renderer workflow and the nightly portrait job read through a
+# read-only deploy key. This script is the one step that has to run here.
 #
-#   GHCR_TOKEN=<classic PAT with write:packages> \
-#       ./push_corpus.sh --vellichor ~/Code/Godot/Vellichor
+#   ./push_corpus.sh --vellichor ~/Code/Godot/Vellichor
 #
 # Re-run it only when check_corpus.py fails in the renderer workflow, which
-# means the model tables now name files the uploaded subset does not hold.
+# means the model tables now name files the repository does not hold. It
+# pushes with your own GitHub SSH access, not the deploy key, which is
+# read-only.
 #
-# The package carries retail game data. It must stay PRIVATE. A package pushed
-# with a personal token starts private; never change that, and never link it
-# to a repository, because a linked package can inherit a public repository's
-# visibility.
+# The repository carries retail game data. It must stay PRIVATE.
 #
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VELLICHOR=""
-REF="ghcr.io/jasonpulse/ffxi-portrait-dats"
-USER_NAME="${GHCR_USER:-JasonPulse}"
+REPO="git@github.com:JasonPulse/ffxi-portrait-dats.git"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --vellichor) VELLICHOR="$2"; shift 2 ;;
-        --ref)       REF="$2"; shift 2 ;;
+        --repo)      REPO="$2"; shift 2 ;;
         *) echo "unknown argument: $1" >&2; exit 1 ;;
     esac
 done
 
 [[ -n "$VELLICHOR" ]] || { echo "--vellichor is required" >&2; exit 1; }
-[[ -n "${GHCR_TOKEN:-}" ]] || { echo "GHCR_TOKEN is required" >&2; exit 1; }
-command -v oras >/dev/null || { echo "oras not found (brew install oras)" >&2; exit 1; }
 
 STAGE="$(mktemp -d -t portrait-corpus-XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 
+echo '== cloning the DAT repository'
+git clone --quiet --depth 1 "$REPO" "$STAGE/repo"
+
 echo '== extracting the DAT subset'
-python3 "$HERE/extract_corpus.py" --vellichor "$VELLICHOR" --out "$STAGE/corpus"
-python3 "$HERE/check_corpus.py" --vellichor "$VELLICHOR" --corpus "$STAGE/corpus" --record-absent
+# extract_corpus.py skips files whose size already matches, so this only
+# writes what the tables added or changed.
+python3 "$HERE/extract_corpus.py" --vellichor "$VELLICHOR" --out "$STAGE/repo"
+python3 "$HERE/check_corpus.py" --vellichor "$VELLICHOR" --corpus "$STAGE/repo" --record-absent
 
-echo '== packing'
-tar -C "$STAGE" -cf - corpus | zstd -q -T0 -19 -o "$STAGE/portrait-corpus.tar.zst"
-du -h "$STAGE/portrait-corpus.tar.zst" | sed 's/^/   /'
+cd "$STAGE/repo"
+git add -A
+if git diff --cached --quiet; then
+    echo "no change: the repository already covers the tables"
+    exit 0
+fi
 
-TAG="$(date -u +%Y%m%d)"
-echo "== pushing $REF:$TAG"
-printf '%s' "$GHCR_TOKEN" | oras login ghcr.io -u "$USER_NAME" --password-stdin
-(cd "$STAGE" && oras push "$REF:$TAG,latest" \
-    --artifact-type application/vnd.xiherald.portrait-corpus \
-    portrait-corpus.tar.zst:application/zstd)
-
-echo "done: $REF:$TAG"
-echo "This is game data. Check the package is private:"
-echo "  https://github.com/users/$USER_NAME/packages/container/package/$(basename "$REF")"
+rev="$(git -C "$VELLICHOR" rev-parse --short HEAD)"
+git commit --quiet -m "Portrait DAT subset from Vellichor tables at $rev"
+git push --quiet origin HEAD
+echo "pushed $(git rev-parse --short HEAD)"

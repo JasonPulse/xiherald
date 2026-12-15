@@ -2,22 +2,18 @@
 #
 # Build the portrait renderer image on the workstation.
 #
-# This has to run here rather than in CI: the image needs the retail DAT
-# archives, which are gitignored out of every repository by design.
+# CI builds this image (.github/workflows/renderer.yml). This script is the
+# same build on a workstation, for testing a renderer change before pushing it.
+# The image holds no game data; the DATs are cloned in at run time.
 #
-# The result contains game data. Push it to a PRIVATE registry only.
-#
-#   docker login
-#   ./build_image.sh --vellichor ~/Code/Godot/Vellichor --push
-#
-# The default tag is jasonpulse/vellichor-renderer:latest. That Docker Hub
-# repository must be PRIVATE: the image carries retail game data.
+#   ./build_image.sh --vellichor ~/Code/Godot/Vellichor          # compile check
+#   ./build_image.sh --vellichor ~/Code/Godot/Vellichor --push   # needs a ghcr.io login
 #
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VELLICHOR=""
-TAG="jasonpulse/vellichor-renderer:latest"
+TAG="ghcr.io/jasonpulse/vellichor-renderer:latest"
 # Both, because the cluster is mixed. One amd64 node among three arm64 ones
 # meant an arm64-only image died with "exec format error" roughly a quarter of
 # the time, and backoffLimit retried it onto an arm64 node so the CronJob still
@@ -43,9 +39,6 @@ STAGE="$(mktemp -d -t vellichor-renderer-XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 echo "staging in $STAGE"
 
-echo '== extracting the DAT subset'
-python3 "$HERE/extract_corpus.py" --vellichor "$VELLICHOR" --out "$STAGE/corpus"
-
 echo '== staging the Vellichor project'
 # Everything except the full corpus, build output and editor scratch. Copying
 # the 10 GiB corpus into the build context would defeat the whole point.
@@ -68,8 +61,6 @@ args=(buildx build --builder "$BUILDER" --platform "$PLATFORM"
       -t "$TAG" "$STAGE")
 if [[ "$PUSH" == 1 ]]; then
     args+=(--push)
-    echo '   NOTE: this image contains retail game data. The target registry'
-    echo '         must be private.'
 elif [[ "$PLATFORM" == *,* ]]; then
     # A multi-platform result is a manifest list, which the local image store
     # cannot hold. Building without --push can only check that it compiles.

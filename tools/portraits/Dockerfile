@@ -1,12 +1,9 @@
-# Portrait renderer: Godot headless + Vellichor + the minimal DAT subset.
+# Portrait renderer: Godot headless + Vellichor, with no game data.
 #
-# This image contains retail game data (about 454 MiB, the skeletons, faces and
-# equipment models a character portrait can touch). It is NOT redistributable.
-# Push it only to a private registry.
-#
-# Built on the workstation, because that is the only place the DAT archives
-# exist. It is not built in CI and cannot be: the archives are correctly
-# gitignored out of every repository.
+# The DAT subset is NOT in this image. It lives in the private repository
+# JasonPulse/ffxi-portrait-dats, and the CronJob clones it into /app/corpus at
+# run time with a read-only deploy key. That keeps this image free of retail
+# data, so CI can build it and the registry can serve it without credentials.
 #
 # Rendering is software-only. There is no GPU in the cluster, so Mesa's lavapipe
 # provides Vulkan and llvmpipe provides GL, both under Xvfb. Slower than a real
@@ -115,10 +112,8 @@ WORKDIR /app
 # The whole project as Godot left it, including the .godot directory holding
 # the imported assets and the built assembly.
 COPY --from=build /src/ /app/vellichor/
-# The DAT subset. Vellichor's InstallLocator accepts an explicit path, so the
-# corpus lives outside the project directory and is mounted by configuration
-# rather than discovered.
-COPY corpus/ /app/corpus/
+# /app/corpus is filled at run time (see the header). Vellichor's
+# InstallLocator takes an explicit path, so entrypoint.sh points it there.
 COPY render_portraits.py /app/
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 
