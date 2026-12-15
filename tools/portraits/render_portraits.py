@@ -218,6 +218,9 @@ def render_one(args, appearance, dest):
     env["VELLICHOR_MAGENTA"] = "1"
     env["VELLICHOR_PC_ZOOM"] = str(args.zoom)
     env["VELLICHOR_PC_CAM"] = str(args.camera)
+    # Weapons in hand, in the weapon's combat stance. Sheathed, a front-on
+    # portrait shows one blade hanging point-down at the hip and hides the rest.
+    env["VELLICHOR_WEAPONS_DRAWN"] = "1"
     if appearance["equip_arg"]:
         env["VELLICHOR_PC_EQUIP"] = appearance["equip_arg"]
 

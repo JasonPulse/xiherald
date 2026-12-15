@@ -33,7 +33,7 @@ def main():
     args = ap.parse_args()
 
     models, faces = load_tables(os.path.join(args.vellichor, "data", "models"))
-    needed = required_paths(models, faces)
+    needed = required_paths(models, faces, args.vellichor)
     needed.update(ARCHIVE_INDEX)
 
     missing = sorted(rel for rel in needed

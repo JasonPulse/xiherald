@@ -2,8 +2,9 @@
 """Extract the minimal DAT subset needed to render character portraits.
 
 The full retail corpus is about 10 GiB, which is too much to ship to a cluster.
-A character portrait only ever touches skeletons, faces and worn-equipment
-models, and that subset is 454 MiB: 4.3% of the archive.
+A character portrait only ever touches skeletons, faces, worn-equipment
+models and the battle-stance motions it poses in, and that subset is about
+520 MiB: 5% of the archive.
 
 The subset is complete rather than demand-driven. It covers every face, every
 skeleton and every equipment model id in every PC race and slot table, for all
@@ -23,6 +24,7 @@ control and out of any public registry.
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -69,7 +71,32 @@ def load_tables(data_dir):
     return models, faces
 
 
-def required_paths(models, faces):
+def battle_paths(vellichor):
+    """The battle-motion DATs a portrait with drawn weapons stands in.
+
+    Two sources, both Vellichor's: the "Battle Stance" sets in
+    animation-paths.json, and ModelResolver.BattlePackByType, which picks the
+    set by weapon type and lives only in C#. The C# table is read straight from
+    the source so the subset cannot fall behind it.
+    """
+    needed = set()
+    with open(os.path.join(vellichor, "data", "models", "animation-paths.json"), encoding="utf-8") as fh:
+        for sets in json.load(fh).values():
+            for s in sets:
+                if s.get("name") == "Battle Stance":
+                    needed.update(p for p in s.get("paths", []) if p)
+
+    with open(os.path.join(vellichor, "Render", "ModelResolver.cs"), encoding="utf-8") as fh:
+        src = fh.read()
+    block = re.search(r"BattlePackByType = new\(\)\s*\{(.*?)\n\s*\};", src, re.S)
+    if not block:
+        sys.exit("ModelResolver.BattlePackByType not found; update battle_paths()")
+    for folder, file in re.findall(r"\((\d+),\s*(\d+)\)", block.group(1)):
+        needed.add(f"ROM/{folder}/{file}.dat")
+    return needed
+
+
+def required_paths(models, faces, vellichor):
     needed = set(SKELETONS.values())
 
     for race in RACES:
@@ -78,6 +105,7 @@ def required_paths(models, faces):
         for slot in SLOTS:
             needed.update(models.get(f"{race}:{slot}", {}).values())
 
+    needed.update(battle_paths(vellichor))
     return needed
 
 
@@ -98,7 +126,7 @@ def main():
         sys.exit(f"no DAT corpus at {corpus}; pass --corpus")
 
     models, faces = load_tables(data_dir)
-    needed = required_paths(models, faces)
+    needed = required_paths(models, faces, args.vellichor)
     needed.update(ARCHIVE_INDEX)
 
     present, missing, total = [], [], 0
