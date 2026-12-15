@@ -93,6 +93,18 @@ def battle_paths(vellichor):
         sys.exit("ModelResolver.BattlePackByType not found; update battle_paths()")
     for folder, file in re.findall(r"\((\d+),\s*(\d+)\)", block.group(1)):
         needed.add(f"ROM/{folder}/{file}.dat")
+
+    # Dual-wield packs: each row names its types and the first main-hand and
+    # off-hand pack; a type's pack is the first plus its rank (128 per folder).
+    block = re.search(r"DualWieldPacks = new\(\)\s*\{(.*?)\n\s*\};", src, re.S)
+    if not block:
+        sys.exit("ModelResolver.DualWieldPacks not found; update battle_paths()")
+    for types, mf, mfi, sf, sfi in re.findall(
+            r"new\[\] \{ ([\d, ]+) \}, \((\d+), (\d+)\), \((\d+), (\d+)\)", block.group(1)):
+        for rank in range(len(types.split(","))):
+            for folder, file in ((int(mf), int(mfi)), (int(sf), int(sfi))):
+                f = file + rank
+                needed.add(f"ROM/{folder + f // 128}/{f % 128}.dat")
     return needed
 
 
