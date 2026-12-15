@@ -6,8 +6,7 @@ name: Portrait renderer
 # The DATs cannot come from git. They live in a private GHCR package,
 # ghcr.io/jasonpulse/ffxi-portrait-dats, uploaded once from the workstation by
 # tools/portraits/push_corpus.sh. This workflow pulls that package with the
-# GHCR_TOKEN secret, which is a classic PAT with write:packages. It only runs
-# once the repository variable RENDERER_CI is set to true.
+# GHCR_TOKEN secret, which is a classic PAT with write:packages.
 #
 # Both this repository and Vellichor are public, and the image carries retail
 # game data, so nothing here runs on pull_request: a fork must never get a
@@ -47,10 +46,6 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Until the GHCR_TOKEN secret exists the DATs cannot be pulled, so the job
-    # skips rather than failing every night. The renderer is built on the
-    # workstation with build_image.sh in the meantime.
-    if: ${{ vars.RENDERER_CI == 'true' }}
     permissions:
       contents: read
     steps:
